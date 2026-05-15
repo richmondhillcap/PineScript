@@ -1,0 +1,299 @@
+═══════════════════════════════════════════════════════════════════
+  SPY LOG-PRICE LINEAR REGRESSION CHANNEL — HOW IT WORKS
+  Richmond Hill Capital Management S.À.R.L.
+═══════════════════════════════════════════════════════════════════
+
+
+──────────────────────────────────────────────────────────────────
+1. THE CORE IDEA
+──────────────────────────────────────────────────────────────────
+
+Stock prices grow exponentially over time — not linearly. If you
+plot SPY on a normal (linear) scale, the recent price action
+dominates everything and historical moves look tiny. The solution
+is to work in LOG SPACE.
+
+When you take the natural logarithm of price:
+
+    log(Price)
+
+...exponential growth becomes a straight line. This means:
+  - A 10% move in 1990 looks the same size as a 10% move in 2024
+  - The "fair value" trend of the market is a straight line
+  - Deviations above/below that line measure true over/undervaluation
+
+This is the foundation of the entire indicator.
+
+
+──────────────────────────────────────────────────────────────────
+2. STEP 1 — TAKE THE LOG OF PRICE
+──────────────────────────────────────────────────────────────────
+
+For every bar on the chart, we compute:
+
+    logP = ln(close)
+
+This transforms the price series from an exponential curve into
+a near-linear series that we can fit a straight line through.
+
+
+──────────────────────────────────────────────────────────────────
+3. STEP 2 — FIT A LINEAR REGRESSION (OLS)
+──────────────────────────────────────────────────────────────────
+
+We fit an Ordinary Least Squares (OLS) regression line through
+the log(price) series over the user-defined LOOKBACK window.
+
+What OLS does:
+  - It finds the straight line through log(price) that minimises
+    the sum of squared distances between the actual log(price)
+    values and the line
+  - The slope of the line = the average log return per bar
+    (i.e., the geometric growth rate of the market)
+  - The intercept anchors the line to the data
+
+In Pine Script this is done with:
+
+    regVal = ta.linreg(logP, lookback, 0)
+
+This gives us the regression line's value at the current bar.
+
+Converting back to price:
+
+    mid = exp(regVal)
+
+This "mid" line is the GOLD LINE on the chart — the geometric
+mean fair value of SPY given its historical trend. In log-space
+it is a straight line; in price-space it is a smooth exponential
+curve that tracks SPY's long-run growth.
+
+
+──────────────────────────────────────────────────────────────────
+4. STEP 3 — MEASURE THE RESIDUALS
+──────────────────────────────────────────────────────────────────
+
+The regression line does not pass through every price point.
+The difference between actual log(price) and the fitted line
+at each bar is called a RESIDUAL:
+
+    residual(t) = logP(t) − regVal(t)
+
+Residuals measure how far above or below the trend price is at
+any given moment. If residuals are positive, price is above trend.
+If negative, price is below trend.
+
+We compute the STANDARD DEVIATION of these residuals over the
+lookback window. This is our 1σ (one sigma) unit — the typical
+magnitude of price deviation from the trend line.
+
+Mathematically, we use the OLS variance decomposition:
+
+    Var(Y) = Var(fitted) + Var(residuals)
+
+Therefore:
+
+    Var(residuals) = Var(logP) − Cov(logP, t)² / Var(t)
+
+Where:
+  - Var(logP)       = variance of log-price over the window
+  - Cov(logP, t)    = covariance of log-price with bar index
+  - Var(t)          = variance of bar index (pure linear time)
+
+Taking the square root gives us:
+
+    σ = sqrt(Var(residuals))
+
+This is the RESIDUAL STANDARD DEVIATION — our sigma unit.
+
+
+──────────────────────────────────────────────────────────────────
+5. STEP 4 — BUILD THE SIGMA BANDS
+──────────────────────────────────────────────────────────────────
+
+With the regression value and sigma in hand, we construct bands
+at ±1σ, ±2σ, and ±3σ in LOG SPACE:
+
+    Upper nσ (log-space) = regVal + n × σ
+    Lower nσ (log-space) = regVal − n × σ
+
+Then we convert back to PRICE SPACE using the exponential:
+
+    Upper nσ (price) = exp(regVal + n × σ)
+    Lower nσ (price) = exp(regVal − n × σ)
+
+This is critical: because we apply exp() after adding/subtracting
+the sigma multiple, the bands are:
+
+  ✓ Perfectly parallel and equidistant in LOG space
+  ✓ Naturally WIDENING (fanning out) in PRICE space
+  ✓ Proportional — a band that is 20% above mean stays 20%
+    above mean regardless of whether price is $50 or $500
+
+This is why the bands look like a fan or cone on a linear chart
+but like a clean parallel channel on a log-scale chart.
+
+
+──────────────────────────────────────────────────────────────────
+6. WHAT EACH BAND MEANS (STATISTICAL INTERPRETATION)
+──────────────────────────────────────────────────────────────────
+
+Assuming log-normally distributed returns (the standard financial
+assumption), the probability of price being inside each band:
+
+  ±1σ band  →  ~68.2% of all trading time
+  ±2σ band  →  ~95.4% of all trading time
+  ±3σ band  →  ~99.7% of all trading time
+
+In plain language:
+
+  MEAN LINE   = The "fair value" regression trend of SPY
+                based on its historical log-linear growth rate
+
+  +1σ / -1σ  = Normal overextension / underextension
+                Price spends roughly 2/3 of time inside here
+
+  +2σ / -2σ  = Significant overextension / underextension
+                Price reaches here only ~1 in 20 bars
+                Good zone to start scaling out (overbought)
+                or scaling in (oversold)
+
+  +3σ / -3σ  = Extreme statistical anomaly
+                Price reaches here only ~1 in 300 bars
+                Historically marks major tops (e.g. dot-com,
+                2021 blow-off) and generational bottoms
+                (e.g. 2009 lows, 2020 COVID crash)
+
+
+──────────────────────────────────────────────────────────────────
+7. THE Z-SCORE (LIVE POSITIONING)
+──────────────────────────────────────────────────────────────────
+
+The indicator also computes a live Z-SCORE showing exactly how
+many standard deviations the current price is from the regression
+mean:
+
+    Z = (logP − regVal) / σ
+
+Examples:
+  Z = +2.3  → price is 2.3σ above the trend (overbought)
+  Z = -1.8  → price is 1.8σ below the trend (oversold)
+  Z =  0.0  → price is exactly on the mean trend line
+
+The Z-score is displayed in the stats table in the bottom-right
+corner of the chart, alongside the price level and % distance
+from current price for each band.
+
+
+──────────────────────────────────────────────────────────────────
+8. THE LOOKBACK WINDOW — HOW TO CHOOSE
+──────────────────────────────────────────────────────────────────
+
+The lookback window determines how many bars the regression and
+sigma calculation covers. Different windows answer different
+questions:
+
+  21  bars  = 1 month   → Very short-term mean reversion
+  63  bars  = 1 quarter → Short-term cyclical positioning
+  126 bars  = 6 months  → Medium-term trend channel
+  252 bars  = 1 year    → Standard annual growth channel (DEFAULT)
+  504 bars  = 2 years   → Post-COVID cycle channel
+  1260 bars = 5 years   → Full business cycle channel
+  2520 bars = 10 years  → Secular bull/bear market channel
+
+IMPORTANT: The longer the lookback, the more stable and smooth
+the bands. Shorter lookbacks react faster to trend changes but
+produce noisier bands that shift more with each new bar.
+
+For SPY analysis aligned with macro and fiscal cycle themes,
+252–504 bars (1–2 years) is typically the most useful range
+for tactical positioning. For generational valuation context,
+use 1260–2520 bars (5–10 years).
+
+
+──────────────────────────────────────────────────────────────────
+9. BACKGROUND SHADING
+──────────────────────────────────────────────────────────────────
+
+The chart background shades automatically when price enters
+extreme sigma territory:
+
+  Light green background  → Price above +2σ (extended)
+  Bright green background → Price above +3σ (extreme top)
+  Light red background    → Price below -2σ (depressed)
+  Bright red background   → Price below -3σ (extreme bottom)
+
+These are visual alerts for high-probability mean-reversion zones.
+
+
+──────────────────────────────────────────────────────────────────
+10. ALERTS
+──────────────────────────────────────────────────────────────────
+
+Six pre-built alerts are included:
+
+  1. Price crosses ABOVE +3σ  → Extreme overextension warning
+  2. Price crosses BELOW -3σ  → Extreme undervaluation signal
+  3. Price crosses ABOVE +2σ  → Overbought zone entry
+  4. Price crosses BELOW -2σ  → Oversold zone entry
+  5. Price crosses ABOVE Mean → Bullish trend reclaim
+  6. Price crosses BELOW Mean → Bearish trend breakdown
+
+Set these in TradingView via the alarm bell icon on the indicator.
+
+
+──────────────────────────────────────────────────────────────────
+11. HOW IT DIFFERS FROM BOLLINGER BANDS
+──────────────────────────────────────────────────────────────────
+
+Bollinger Bands:                  This Indicator:
+─────────────────                 ───────────────
+SMA of price as center            OLS regression of LOG(price)
+Works in price space              Works in log space
+Bands symmetric in price          Bands symmetric in log space
+Center = arithmetic mean          Center = geometric mean trend
+Same width at all prices          Width proportional to price level
+Reacts to recent prices quickly   Tracks long-run structural trend
+Best for short-term mean rev.     Best for cycle & valuation context
+
+The key difference: Bollinger Bands measure deviation from a
+moving average. This indicator measures deviation from the
+STRUCTURAL GROWTH TREND of the market — a fundamentally different
+and more meaningful baseline for long-term investors.
+
+
+──────────────────────────────────────────────────────────────────
+12. PRACTICAL USE CASES
+──────────────────────────────────────────────────────────────────
+
+A. MACRO VALUATION CONTEXT
+   - Is SPY cheap or expensive relative to its long-run trend?
+   - Use 1260-bar (5Y) lookback on weekly chart
+   - Z-score above +2 = historically poor forward returns
+   - Z-score below -2 = historically strong forward returns
+
+B. CYCLE TIMING
+   - Use 252-bar (1Y) lookback on daily chart
+   - Track the progression from -2σ trough → mean → +2σ peak
+   - Typical full cycle mirrors the Fed rate/liquidity cycle
+
+C. ENTRY/EXIT ZONES
+   - Scale IN when price touches -1σ to -2σ
+   - Add aggressively at -2σ to -3σ (rare, high conviction)
+   - Scale OUT when price reaches +1σ to +2σ
+   - Reduce aggressively at +2σ to +3σ
+
+D. TREND CONFIRMATION
+   - Price above mean + rising mean slope = confirmed bull trend
+   - Price below mean + falling mean slope = confirmed bear trend
+   - Mean line crossovers = potential trend change signals
+
+E. BLOW-OFF TOP IDENTIFICATION
+   - +3σ touches with expanding volume and rising slope steepness
+     historically mark terminal blow-off phases
+   - Z-score reaching +2.5 to +3.0 on weekly SPY = extreme caution
+
+
+──────────────────────────────────────────────────────────────────
+  END OF DOCUMENT
+  Richmond Hill Capital Management S.À.R.L. | Luxembourg
+──────────────────────────────────────────────────────────────────
